@@ -535,7 +535,7 @@ const nitroBtn=document.getElementById('nitroBtn');
 nitroBtn.addEventListener('touchstart',e=>{e.preventDefault();nitroPress();},{passive:false});
 nitroBtn.addEventListener('touchend',e=>{e.preventDefault();nitroRel();},{passive:false});
 nitroBtn.addEventListener('mousedown',nitroPress); nitroBtn.addEventListener('mouseup',nitroRel);
-function nitroPress(){if(!nitroCool&&nitroQ>=N_MIN){nitroOn=true;}}
+function nitroPress(){if(state==='play'){nitroQ=1;nitroCool=false;nitroOn=true;}}
 function nitroRel(){nitroOn=false;}
 
 // Drift button
@@ -1643,10 +1643,9 @@ function loop(){
     neonPulse+=0.04;
     roadNeonHue=(roadNeonHue+0.5)%360;
 
-    // Nitro
-    if(nitroOn){ nitroQ-=N_DRAIN; if(nitroQ<=0){nitroQ=0;nitroOn=false;nitroCool=true;} }
-    else if(nitroCool){ nitroQ+=N_COOL; if(nitroQ>=1){nitroQ=1;nitroCool=false;} }
-    else { nitroQ=Math.min(1,nitroQ+N_REFILL*0.5); }
+    // Infinite Nitro: never drains, never enters cooldown.
+    nitroQ=1;
+    nitroCool=false;
 
     // Ghost mode: fill turbo faster
     if(ghostMode) turboCharge=Math.min(1,turboCharge+0.003);
