@@ -212,7 +212,7 @@ canvas{display:block;position:fixed;inset:0;}
     <div class="hb" style="text-align:center"><div class="hl" id="levelEl">Level 1</div><div class="hv" id="livesEl" style="font-size:14px">❤️❤️❤️</div></div>
     <div class="hb"><div class="hl">Best</div><div class="hv" id="bestEl">0</div></div>
   </div>
-  <div id="distEl">0 m</div>
+  <div id="distEl">0 m</div><div id="driverRankEl" style="position:fixed;top:60px;left:10px;color:#00f5d4;font:8px Orbitron,sans-serif;letter-spacing:1px;">DRIVER RANK 1</div>
 </div>
 <div id="gearEl"><div class="hl">Gear</div><div class="hv" id="gearNum" style="font-size:22px;color:var(--y)">1</div></div>
 
@@ -421,6 +421,9 @@ let hornCooldown=0;
 let isPaused=false;
 let sessionAchieves=[];
 let speedKmh=0; // visual speed
+// ELITE DRIVER: level-scaled handling, stability and survival perks
+let driverFocus=1, driverDodges=0, driverShield=0;
+const DRIVER_MAX_RANK=10;
 
 // ── NEW V3 STATE ──
 let xp=0,xpToNext=100,totalXP=0;
@@ -899,6 +902,7 @@ function collides(a,b){
 function startGame(){
   const car=CARS[selectedCar];
   score=0;lives=3;dist=0;baseSpeed=3.5;frameCount=0;
+  driverFocus=1;driverDodges=0;driverShield=0;
   nitroQ=1;nitroOn=false;nitroCool=false;
   invincible=0;shakeF=0;
   combo=0;comboTimer=0;maxCombo=0;
@@ -1554,6 +1558,11 @@ function loop(){
   if(state==='play'){
     const car=CARS[selectedCar];
     timeInGame++;
+    // Driver rank scales with level; bonuses are capped for balanced gameplay.
+    const driverRank=Math.min(DRIVER_MAX_RANK,1+Math.floor((lvl-1)*0.8));
+    const driverPower=1+(driverRank-1)*0.035;
+    const driverHandling=1+(driverRank-1)*0.055;
+    const driverProtection=driverRank>=8;
 
     // Level up
     const newLvl=1+Math.floor(score/800);
@@ -1619,7 +1628,7 @@ function loop(){
     for(let g=5;g>=1;g--){ if(score>=gearThresholds[g-1]){if(gear!==g){gear=g;if(g===5)checkAchiev('speedDemon');}break;} }
 
     const turboMult=turboOn?CARS[selectedCar].turboBonus*4.5:1;
-    baseSpeed=(3.5+lvl*0.42+gear*0.2)*car.speed*(stormMode?1.18:1);
+    baseSpeed=(3.5+lvl*0.42+gear*0.2)*car.speed*driverPower*(stormMode?1.18:1);
     baseSpeed=Math.min(baseSpeed,20);
     const slowF=slowmoT>0?0.42:1;
     const curSpd=(nitroOn?baseSpeed*car.nitroMult:(driftOn?baseSpeed*0.85:baseSpeed))*slowF*(turboOn?turboMult:1);
@@ -1651,11 +1660,17 @@ function loop(){
     if(keys['ArrowRight']||keys['d']) steer=1;
     if(driftOn) steer=steer*0.4+driftDir*0.6*car.driftMult;
 
-    const maxVx=nitroOn?14:driftOn?10:turboOn?18:7;
-    P.vx=steer*maxVx;
+    const maxVx=(nitroOn?14:driftOn?10:turboOn?18:7)*driverHandling;
+    // Velocity-based steering gives the driver smooth acceleration and precise counter-steer.
+    const targetVx=steer*maxVx;
+    const response=driftOn?0.24:0.34+driverRank*0.012;
+    P.vx+=(targetVx-P.vx)*Math.min(0.72,response);
+    if(Math.abs(steer)<0.04) P.vx*=0.84; // controlled return to straight line
     P.x+=P.vx;
-    P.x=Math.max(roadL+P.w/2,Math.min(roadR-P.w/2,P.x));
-    P.tilt+=(steer-P.tilt)*0.15;
+    const leftLimit=roadL+P.w/2,rightLimit=roadR-P.w/2;
+    if(P.x<leftLimit){P.x=leftLimit;P.vx=Math.max(0,P.vx)*0.35;}
+    if(P.x>rightLimit){P.x=rightLimit;P.vx=Math.min(0,P.vx)*0.35;}
+    P.tilt+=(steer-P.tilt)*(0.15+driverRank*0.004);
 
     // Particles
     if(frameCount%2===0&&(nitroOn||driftOn||turboOn||Math.abs(steer)>0.3)) trailPart(P.x,P.y);
@@ -1700,47 +1715,41 @@ function loop(){
       }
       o.y+=curSpd;
       if(o.y>H+140){ obstacles.splice(i,1); score+=6; combo=0; continue; }
-      // Collision - ghost mode passes through!
-      if(invincible<=0&&!ghostMode&&collides(P,o)){
-        if(nitroOn||turboOn){
-          const isT=turboOn;
-          crashObs(o,P.vx,true);
-          const pts=(isT?400:250)*(doubleScore?2:1);
-          score+=pts; nitroKills++;
-          turboCharge=Math.min(1,turboCharge+0.12); // kills fill turbo
-          // Kill streak
-          killStreak++; killStreakTimer=180;
-          if(killStreak>=5) checkAchiev('killStreak5');
-          if(o.isBoss){ bossHP-=3; if(bossHP<=0){crashObs(o,P.vx,true);bossMode=false;score+=600;spop(P.x,P.y-60,'💀 BOSS DOWN! +600','#f72585',true);checkAchiev('bossSlayer');} }
-          combo++; if(combo>maxCombo) maxCombo=combo; comboTimer=140;
-          if(combo>1) showCombo(combo);
-          if(combo>=10) checkAchiev('comboKing');
-          spop(o.x,o.y-45,`+${pts} ${isT?'TURBO':'NITRO'}${combo>1?' x'+combo:''}!`,isT?'#ff8800':'#f72585',true);
-          shakeF=6;shakeMag=isT?8:4;
-          gainXP(XP_PER_KILL,'KILL +'+XP_PER_KILL+' XP');
-          vibrate([20,10,40]);
-          if(nitroKills===1) checkAchiev('firstBlood');
-          if(nitroKills>=10) checkAchiev('nitromaniac');
-          // Kill feed
-          const kf=document.createElement('div');
-          kf.className='kf';
-          kf.style.color=isT?'#ff8800':'#f72585';
-          kf.textContent=(isT?'🔥':'⚡')+' KILL '+(killStreak>1?'x'+killStreak:'');
-          document.getElementById('killFeed').appendChild(kf);
-          setTimeout(()=>kf.remove(),1000);
-        } else if(shieldT>0){
-          crashObs(o,P.vx,false); score+=55;
-          spop(o.x,o.y-30,'🛡️ BLOCKED!','#00f5d4',false);
-          shakeF=8;shakeMag=5;
-        } else {
-          lives=Math.max(0,lives-1);
-          combo=0; killStreak=0;
-          crashObs(o,P.vx,false);
-          invincible=120; shakeF=22;shakeMag=10;
-          boom(P.x,P.y,22,['#f72585','#fff','#ffd60a'],false);
-          vibrate([80,30,80,30,120]);
-          if(lives<=0){ gameOver(); return; }
+      // Near-miss skill: reward precise evasive driving once per obstacle.
+      if(!o.nearMissPaid&&o.y>P.y-70&&o.y<P.y+70&&
+         Math.abs(P.x-o.x)<(P.w+o.w)/2+24&&
+         Math.abs(P.x-o.x)>(P.w+o.w)/2-7){
+        o.nearMissPaid=true; driverDodges++;
+        score+=35; turboCharge=Math.min(1,turboCharge+0.035);
+        gainXP(4); spop(P.x,P.y-48,'PERFECT DODGE +35','#00f5d4',false);
+      }
+      // ULTRA DRIVER RAM: every vehicle collision smashes the other car.
+      // Impact never reduces player speed, power, health, or lives.
+      if(!ghostMode&&collides(P,o)){
+        const isT=turboOn;
+        crashObs(o,P.vx,true);
+        const pts=(isT?450:300)*(doubleScore?2:1);
+        score+=pts; nitroKills++;
+        turboCharge=Math.min(1,turboCharge+0.16);
+        killStreak++; killStreakTimer=180;
+        if(killStreak>=5) checkAchiev('killStreak5');
+        if(o.isBoss){
+          bossHP-=3;
+          if(bossHP<=0){bossMode=false;score+=600;spop(P.x,P.y-60,'💀 BOSS DOWN! +600','#f72585',true);checkAchiev('bossSlayer');}
         }
+        combo++; if(combo>maxCombo) maxCombo=combo; comboTimer=140;
+        if(combo>1) showCombo(combo);
+        if(combo>=10) checkAchiev('comboKing');
+        spop(o.x,o.y-45,`+${pts} RAM SMASH${combo>1?' x'+combo:''}!`,'#ff8800',true);
+        shakeF=5;shakeMag=5;
+        gainXP(XP_PER_KILL,'SMASH +'+XP_PER_KILL+' XP');
+        if(nitroKills===1) checkAchiev('firstBlood');
+        if(nitroKills>=10) checkAchiev('nitromaniac');
+        const kf=document.createElement('div');
+        kf.className='kf'; kf.style.color='#ff8800';
+        kf.textContent='💥 RAM SMASH '+(killStreak>1?'x'+killStreak:'');
+        document.getElementById('killFeed').appendChild(kf);
+        setTimeout(()=>kf.remove(),1000);
       }
     }
     if(comboTimer>0) comboTimer--; else combo=0;
@@ -1750,7 +1759,7 @@ function loop(){
     for(let i=coins.length-1;i>=0;i--){
       const co=coins[i]; co.y+=curSpd*0.5; co.spin+=0.09;
       if(co.y>H+40){ coins.splice(i,1); continue; }
-      if(coinMagnet){ const dx=P.x-co.x,dy=P.y-co.y,d=Math.sqrt(dx*dx+dy*dy); if(d<220){ co.x+=dx/d*9; co.y+=dy/d*9; } }
+      if(coinMagnet){ const dx=P.x-co.x,dy=P.y-co.y,d=Math.sqrt(dx*dx+dy*dy); if(d<220+driverRank*9){ const pull=9+driverRank*0.45; co.x+=dx/(d||1)*pull; co.y+=dy/(d||1)*pull; } }
       if(!co.collected&&Math.hypot(P.x-co.x,P.y-co.y)<30){
         co.collected=true; totalCoins++;
         const pts=(20*(combo>1?combo:1))*(doubleScore?2:1);
@@ -1781,6 +1790,8 @@ function loop(){
     const scoreMulti=(doubleScore?2:1)*(nitroOn?2.8:driftOn?1.5:1);
     score+=0.1*scoreMulti;
     updateHUD();
+    const dr=document.getElementById('driverRankEl');
+    if(dr){dr.textContent='ELITE DRIVER  '+driverRank+'/10';dr.style.color=driverRank>=8?'#ffd60a':'#00f5d4';}
   }
 
   // ══ RENDER ══
